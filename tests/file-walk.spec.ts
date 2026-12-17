@@ -67,6 +67,15 @@ describe('fileWalk', () => {
       expect(files.filter((s) => s.endsWith('.gitignore')).length).toBe(1);
     });
 
+    it('should asynchronously support a single string ignore pattern', async () => {
+      const files = await fileWalk('**/*.*', {
+        cwd: fixtureCwd,
+        ignore: '**/*.{jpg,png}',
+      });
+      expect(files.length).toBe(8);
+      expect(files.filter((s) => s.endsWith('.gitignore')).length).toBe(1);
+    });
+
     it('should asynchronously currect handle dot files', async () => {
       const files = await fileWalk('**/*.*', {
         cwd: fixtureCwd,

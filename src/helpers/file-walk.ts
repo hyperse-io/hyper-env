@@ -5,7 +5,12 @@ export const fileWalk = (
   pattern: string | readonly string[],
   options: Options = {}
 ): Promise<string[]> => {
-  const ignorePattern = options.ignore || [];
+  // `globby@17` widened `Options.ignore` to `string | readonly string[]`.
+  // Normalize a single string so it is not spread into individual characters.
+  const ignorePattern =
+    typeof options.ignore === 'string'
+      ? [options.ignore]
+      : (options.ignore ?? []);
   return globby(pattern, {
     absolute: false,
     dot: true,

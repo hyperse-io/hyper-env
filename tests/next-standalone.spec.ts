@@ -2,11 +2,14 @@ import fs, { rmSync, writeFileSync } from 'fs';
 import fsPromise from 'fs/promises';
 import { join } from 'path';
 import { getDirname } from '../src/helpers/get-dir-name.js';
-import { nextStandalone } from '../src/next-standalone.js';
+import {
+  mapStandaloneTargetPath,
+  nextStandalone,
+  resolveRepoCwdFromBinFile,
+} from '../src/next-standalone.js';
 
 describe('Next Standalone', () => {
   const fixtureCwd = getDirname(import.meta.url);
-  const binFile = getDirname(import.meta.url, '../bin/hyper-env.mjs');
   const envFiles = {
     '.env': '',
     '.env.dev': '',
@@ -95,8 +98,13 @@ describe('Next Standalone', () => {
     }
   });
 
-  it('should correct handle copy .env files for workdir', async () => {
-    await nextStandalone(['--repoCwd', fixtureCwd, '--projectCwd', fixtureCwd]);
+  it('should copy .env files from the project working directory', async () => {
+    await nextStandalone([
+      '--repoCwd',
+      process.cwd(),
+      '--projectCwd',
+      fixtureCwd,
+    ]);
     for (const envFile of Object.keys(envFiles)) {
       expect(fsPromise.copyFile).toHaveBeenCalledWith(
         join(fixtureCwd, envFile),
@@ -105,27 +113,90 @@ describe('Next Standalone', () => {
     }
   });
 
-  it('should correct handle argv dummy standard parameters', async () => {
-    const repoCwd = '/fromBase';
-    const projectCwd = '/copyToBase';
-    await nextStandalone(['--repoCwd', repoCwd, '--projectCwd', projectCwd]);
-    [
-      [binFile, `${projectCwd}/.next${process.cwd()}/bin/hyper-env.mjs`],
-    ].forEach(([from, to]) => {
-      expect(fsPromise.copyFile).toHaveBeenCalledWith(from, to);
-    });
-    expect(fsPromise.copyFile).toHaveBeenCalledTimes(1);
+  it('should reject a repoCwd that does not contain the hyper-env binary', async () => {
+    await expect(
+      nextStandalone(['--repoCwd', '/fromBase', '--projectCwd', '/copyToBase'])
+    ).rejects.toThrow(/does not contain the hyper-env binary/);
   });
 
-  it('should correct handle argv dummy standard parameters with alias', async () => {
-    const repoCwd = '/fromBase';
-    const projectCwd = '/copyToBase';
-    await nextStandalone(['-r', repoCwd, '-p', projectCwd]);
-    [
-      [binFile, `${projectCwd}/.next${process.cwd()}/bin/hyper-env.mjs`],
-    ].forEach(([from, to]) => {
-      expect(fsPromise.copyFile).toHaveBeenCalledWith(from, to);
+  it('should reject an invalid repoCwd provided via aliases', async () => {
+    await expect(
+      nextStandalone(['-r', '/fromBase', '-p', '/copyToBase'])
+    ).rejects.toThrow(/does not contain the hyper-env binary/);
+  });
+
+  describe('path helpers', () => {
+    it('resolves repo cwd from POSIX and Windows bin paths', () => {
+      expect(
+        resolveRepoCwdFromBinFile(
+          '/app/node_modules/@hyperse/hyper-env/bin/hyper-env.mjs'
+        )
+      ).toBe('/app/');
+      expect(
+        resolveRepoCwdFromBinFile(
+          'C:\\app\\node_modules\\@hyperse\\hyper-env\\bin\\hyper-env.mjs'
+        )
+      ).toBe('C:\\app\\');
+      expect(
+        resolveRepoCwdFromBinFile(
+          '/home/node_modules_backup/app/node_modules/@hyperse/hyper-env/bin/hyper-env.mjs'
+        )
+      ).toBe('/home/node_modules_backup/app/');
+      expect(resolveRepoCwdFromBinFile('/app/bin/hyper-env.mjs')).toBeNull();
     });
-    expect(fsPromise.copyFile).toHaveBeenCalledTimes(1);
+
+    it('isolates dependencies when hyper-env is installed in node_modules', () => {
+      expect(
+        mapStandaloneTargetPath(
+          'node_modules/@hyperse/hyper-env/bin/hyper-env.mjs',
+          true
+        )
+      ).toBe(
+        join('node_modules', '@hyperse', 'hyper-env', 'bin', 'hyper-env.mjs')
+      );
+      expect(
+        mapStandaloneTargetPath('node_modules/dotenv/dist/index.cjs', true)
+      ).toBe(
+        join(
+          'node_modules',
+          '@hyperse',
+          'hyper-env',
+          'node_modules',
+          'dotenv',
+          'dist',
+          'index.cjs'
+        )
+      );
+      expect(
+        mapStandaloneTargetPath('node_modules/dotenv/dist/index.cjs', false)
+      ).toBe(join('node_modules', 'dotenv', 'dist', 'index.cjs'));
+    });
+
+    it('flattens pnpm store paths', () => {
+      expect(
+        mapStandaloneTargetPath(
+          'node_modules/.pnpm/dotenv@18.0.10/node_modules/dotenv/dist/index.cjs',
+          true
+        )
+      ).toBe(
+        join(
+          'node_modules',
+          '@hyperse',
+          'hyper-env',
+          'node_modules',
+          'dotenv',
+          'dist',
+          'index.cjs'
+        )
+      );
+      expect(
+        mapStandaloneTargetPath(
+          'node_modules/.pnpm/@hyperse+hyper-env@1.1.1/node_modules/@hyperse/hyper-env/bin/hyper-env.mjs',
+          true
+        )
+      ).toBe(
+        join('node_modules', '@hyperse', 'hyper-env', 'bin', 'hyper-env.mjs')
+      );
+    });
   });
 });

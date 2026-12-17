@@ -2,16 +2,16 @@
 
 <p align="left">
   <a aria-label="Build" href="https://github.com/hyperse-io/hyper-env/actions?query=workflow%3ACI">
-    <img alt="build" src="https://img.shields.io/github/actions/workflow/status/hyperse-io/hyper-env/ci-integrity.yml?branch=main&label=ci&logo=github&style=flat-quare&labelColor=000000" />
+    <img alt="build" src="https://img.shields.io/github/actions/workflow/status/hyperse-io/hyper-env/ci-integrity.yml?branch=main&label=ci&logo=github&style=flat-square&labelColor=000000" />
   </a>
   <a aria-label="stable version" href="https://www.npmjs.com/package/@hyperse/hyper-env">
-    <img alt="stable version" src="https://img.shields.io/npm/v/%40hyperse%2Fhyper-env?branch=main&label=version&logo=npm&style=flat-quare&labelColor=000000" />
+    <img alt="stable version" src="https://img.shields.io/npm/v/%40hyperse%2Fhyper-env?branch=main&label=version&logo=npm&style=flat-square&labelColor=000000" />
   </a>
   <a aria-label="Top language" href="https://github.com/hyperse-io/hyper-env/search?l=typescript">
-    <img alt="GitHub top language" src="https://img.shields.io/github/languages/top/hyperse-io/hyper-env?style=flat-square&labelColor=000&color=blue">
+    <img alt="GitHub top language" src="https://img.shields.io/github/languages/top/hyperse-io/hyper-env?style=flat-square&labelColor=000000&color=blue">
   </a>
   <a aria-label="Licence" href="https://github.com/hyperse-io/hyper-env/blob/main/LICENSE">
-    <img alt="Licence" src="https://img.shields.io/github/license/hyperse-io/hyper-env?style=flat-quare&labelColor=000000" />
+    <img alt="Licence" src="https://img.shields.io/github/license/hyperse-io/hyper-env?style=flat-square&labelColor=000000" />
   </a>
 </p>
 
@@ -19,162 +19,453 @@ Runtime Environment Configuration
 
 Populates your environment from `.env` files at **run-time** rather than **build-time**.
 
-- Supports multiple `.env` files.
+- CLI wrapper: `hyper-env [options] -- <command>`.
+- Programmatic API: `setupEnv(options)` for standalone use in Node.js entrypoints.
+- Deterministic `.env` priority and cross-file variable expansion.
+- Next.js standalone helper: `hyper-next-standalone` copies the CLI, its runtime dependencies, and `.env` files into `.next/standalone`.
 
-## README
+## Table of contents
 
-- [Examples](#examples)
+- [Requirements](#requirements)
+- [Installation](#installation)
 - [Getting started](#getting-started)
-- [.env file order of priority](#env-file-order-of-priority)
-- [Common use cases](#common-use-cases)
-  - [Environment specific config](#environment-specific-config)
-  - [Specifing an env file](#specifing-an-env-file)
-  - [Specifing an prefix for white-listed environment variables](#specifing-an-prefix-for-white-listed-environment-variables)
-  - [Docker for next.js](#docker-nextjs-examples)
+- [How env files are loaded](#how-env-files-are-loaded)
+  - [Loading order and priority](#loading-order-and-priority)
+  - [Environment-specific files (`--env` / `envKey`)](#environment-specific-files---env--envkey)
+  - [Variable expansion across files](#variable-expansion-across-files)
+  - [Precedence example](#precedence-example)
+- [CLI usage](#cli-usage)
+  - [Arguments and options](#arguments-and-options)
+  - [Examples](#examples)
+- [Programmatic usage (`setup-env`)](#programmatic-usage-setup-env)
+  - [API](#api)
+  - [Standalone examples](#standalone-examples)
+  - [Custom target object and `override`](#custom-target-object-and-override)
+- [Next.js standalone and Docker](#nextjs-standalone-and-docker)
+  - [`hyper-next-standalone`](#hyper-next-standalone)
+  - [Dockerfile example](#dockerfile-example)
+  - [package.json scripts](#packagejson-scripts)
+  - [start.sh](#startsh)
+- [Next.js runtime environment variables](#nextjs-runtime-environment-variables)
+- [FAQ and troubleshooting](#faq-and-troubleshooting)
 
-- [Arguments and parameters](#arguments-and-parameters)
+## Requirements
+
+- Node.js `>=22.23.5` (see `engines.node` in `package.json`).
+- The package is ESM-first. On Node.js 22+, both `import` and `require('@hyperse/hyper-env')` are supported.
+
+## Installation
+
+```bash
+# yarn
+yarn add @hyperse/hyper-env
+
+# npm
+npm install @hyperse/hyper-env
+
+# pnpm
+pnpm add @hyperse/hyper-env
+```
+
+## Getting started
+
+Create a `.env` file in your project root:
+
+```bash
+# .env
+NEXT_APP_NEXT="Next.js"
+NEXT_APP_CRA="Create React App"
+NEXT_APP_NOT_SECRET_CODE="1234"
+```
+
+Run any command with the environment loaded:
+
+```bash
+hyper-env -- next start
+```
+
+Or from a `package.json` script:
+
+```json
+{
+  "scripts": {
+    "start": "hyper-env --env APP_ENV -- next start"
+  }
+}
+```
+
+You can also load `.env` files directly from code with the standalone [`setupEnv`](#programmatic-usage-setup-env) API:
+
+```ts
+import { setupEnv } from '@hyperse/hyper-env';
+// or: import { setupEnv } from '@hyperse/hyper-env/setup-env';
+
+setupEnv({
+  envKey: 'APP_ENV',
+  envFilePath: '.env.defaults',
+});
+
+console.log(process.env.API_HOST);
+```
+
+The example Next.js page in [pages/index.tsx](pages/index.tsx) is used by the integration tests.
+
+## How env files are loaded
+
+### Loading order and priority
+
+When `hyper-env` (or `setupEnv`) runs, it resolves candidate `.env` files against the **current working directory** at the moment of the call.
+
+Priority from highest to lowest:
+
+| Priority | Source                                          | Notes                                                                                  |
+| -------- | ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1        | Existing `process.env`                          | Never overwritten by `.env` files unless programmatic `override: true` is used.        |
+| 2        | Explicit file (`--path` / `-p` / `envFilePath`) | Relative paths resolve from the current working directory; absolute paths are allowed. |
+| 3        | `.env.{value}.local`                            | `{value}` is the value of the variable named by `--env` / `envKey`.                    |
+| 4        | `.env.local`                                    | Always checked (if it exists).                                                         |
+| 5        | `.env.{value}`                                  | Environment-specific file.                                                             |
+| 6        | `.env`                                          | Base fallback file.                                                                    |
+
+Important rules:
+
+- **Earlier candidates win.** Priority 2 beats priority 3, which beats priority 4, and so on. This applies both to CLI flags and the programmatic API.
+- **Missing files are ignored.** Non-existent candidates do not cause an error.
+- **Duplicates are removed.** If `--path .env.local` points at a file that is also a generated candidate, it is loaded once.
+- **Existing `process.env` wins.** Values already present in the process environment keep priority 1 unless you explicitly pass `override: true` via `setupEnv({ dotenvOptions: { override: true } })`.
+- **`{value}` comes from `process.env[envKey]`.** It is trimmed; if the variable is unset or empty, the two environment-specific candidates are skipped.
+- `.env.local` is typically added to `.gitignore`.
+
+### Environment-specific files (`--env` / `envKey`)
+
+`--env` / `-e` (and `envKey` in `setupEnv`) expects the **name of an environment variable**, not the environment value itself.
+
+```bash
+# Correct: APP_ENV is read from the environment, and its value selects .env.staging
+APP_ENV=staging hyper-env --env APP_ENV -- next start
+
+# Wrong: passes the literal value "staging" as the variable name
+hyper-env --env staging -- next start
+```
+
+- CLI `--env` defaults to `APP_ENV`.
+- Programmatic `setupEnv({ envKey })` defaults to `''` (no environment-specific lookup). Pass `envKey: 'APP_ENV'` to match the CLI default.
+- Set `APP_ENV=staging` first, then `hyper-env` also looks for `.env.staging.local`, `.env.staging`, in addition to `.env.local` and `.env`.
+
+### Variable expansion across files
+
+All existing candidate files are **merged from lowest priority to highest priority first**, and variable expansion is then performed **once** on the merged result.
+
+This means:
+
+- A higher-priority file can reference a variable defined in a lower-priority file.
+- If multiple files define the same variable, the higher-priority file's value is used and used for expansion.
+- Existing `process.env` values are used as the highest-priority values unless `override: true` is set.
+
+Example:
+
+```bash
+# .env
+HOST=localhost
+PORT=3000
+API_URL=http://${HOST}:${PORT}
+
+# .env.staging
+HOST=staging.example.com
+
+# .env.local
+API_URL=http://${HOST}:${PORT}/api
+```
+
+Run with `APP_ENV=staging hyper-env --env APP_ENV -- next start`:
+
+- `HOST` = `staging.example.com` (from `.env.staging`, higher priority than `.env`)
+- `PORT` = `3000` (from `.env`)
+- `API_URL` = `http://staging.example.com:3000/api` (from `.env.local`; its `${HOST}` reference is expanded using the merged value)
+
+If `.env.local` referenced a variable only defined in `.env` and the files were loaded one-by-one in priority order, that reference would have expanded to an empty string. Because `hyper-env` expands after merging, `${VAR}` references across files work as expected.
+
+> Note: values already present in `process.env` are not overridden by `.env` files by default, and dotenv-expand uses those existing values when expanding references. Pass `override: true` programmatically if you explicitly want `.env` values to replace existing environment variables.
+
+### Precedence example
+
+Given `APP_ENV=production`:
+
+```text
+process.env.FOO=fromProcess   # highest priority
+./config/.env.defaults        FOO=fromExplicitPath
+.env.production.local         FOO=fromProductionLocal
+.env.local                    FOO=fromLocal
+.env.production               FOO=fromProduction
+.env                          FOO=fromBase
+```
+
+Running `hyper-env -e APP_ENV -p config/.env.defaults -- next start` loads the candidates in this order:
+
+1. `process.env.FOO` (existing value wins)
+2. `config/.env.defaults`
+3. `.env.production.local`
+4. `.env.local`
+5. `.env.production`
+6. `.env`
+
+If `process.env.FOO` is not set, `FOO` comes from `config/.env.defaults`. If the explicit file is omitted, it comes from `.env.production.local`, then `.env.local`, and so on.
+
+## CLI usage
+
+```bash
+hyper-env [options] -- <command>
+```
+
+The command after `--` is spawned with inherited stdio and environment. The loaded variables are available in the child process's `process.env`.
+
+- Child exit codes are propagated to the parent.
+- If the child is terminated by a signal, `hyper-env` exits with `128 + signal` (for example `SIGKILL` → `137`).
+- `SIGINT`, `SIGTERM`, and `SIGHUP` are forwarded to the child process.
+- If the command cannot be started, `hyper-env` prints an error and exits with code `127`.
+- If no command is provided after `--` (or no `--` is given, e.g. just `hyper-env`), the env files are loaded and the CLI exits.
+
+### Arguments and options
+
+| Option                | Alias | Default   | Description                                                                                                   |
+| --------------------- | ----- | --------- | ------------------------------------------------------------------------------------------------------------- |
+| `--env <ENV_VAR>`     | `-e`  | `APP_ENV` | Name of an environment variable whose value selects `.env.{value}` and `.env.{value}.local`.                  |
+| `--path <file>`       | `-p`  | `''`      | Explicit `.env` file to load with highest file priority (after existing `process.env`). Relative or absolute. |
+| `-- <command> [args]` |       |           | Command and arguments to run after env files are loaded.                                                      |
+
+Notes:
+
+- Arguments before `--` are parsed by `hyper-env`; everything after `--` is passed verbatim to the command.
+- Positional arguments without `--` are rejected with a helpful error instead of being silently ignored.
+- `--env` without a value is rejected; pass the variable name, e.g. `--env APP_ENV`.
 
 ### Examples
 
-- Example using [Next.js](pages/index.tsx) (see file)
+```bash
+# Load .env.local and .env, then run next start
+hyper-env -- next start
 
-### Getting started
+# Select .env.staging.local / .env.staging using the APP_ENV variable
+APP_ENV=staging hyper-env --env APP_ENV -- next start
+
+# Same as above using short flags
+APP_ENV=staging hyper-env -e APP_ENV -- node server.js
+
+# Load an explicit env file first (highest file priority)
+hyper-env --path config/.env.defaults -- next start
+
+# Combine explicit file and environment-specific files
+APP_ENV=staging hyper-env -e APP_ENV -p config/.env.defaults -- node server.js
+
+# Run any Node script
+hyper-env -- node scripts/migrate.js
+```
+
+Windows PowerShell:
+
+```powershell
+$env:APP_ENV = "staging"
+npx hyper-env --env APP_ENV -- next start
+```
+
+## Programmatic usage (`setup-env`)
+
+`setupEnv` writes the merged values into `process.env` (or a custom target object) and does not require the CLI. It resolves the current working directory at call time, so calling `process.chdir()` before `setupEnv()` works as expected.
+
+Both import paths are supported:
+
+```ts
+// Root entry (also exports `main`)
+import { setupEnv } from '@hyperse/hyper-env';
+
+// Dedicated subpath
+import { setupEnv } from '@hyperse/hyper-env/setup-env';
+```
+
+CommonJS on Node.js 22+:
+
+```js
+const { setupEnv } = require('@hyperse/hyper-env');
+const { setupEnv: setupEnvSubpath } = require('@hyperse/hyper-env/setup-env');
+```
+
+### API
+
+```ts
+setupEnv(options?: {
+  envKey?: string;
+  envFilePath?: string;
+  dotenvOptions?: Omit<DotenvConfigOptions, 'path'>;
+}): void;
+```
+
+| Option                     | Default       | Description                                                                                                  |
+| -------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `envKey`                   | `''`          | Name of the environment variable that selects `.env.{value}` / `.env.{value}.local`.                         |
+| `envFilePath`              | `''`          | Explicit env file path, highest file priority. Relative to cwd or absolute.                                  |
+| `dotenvOptions.quiet`      | `true`        | Suppresses dotenv's `injected env` log. Set `false` to opt back in.                                          |
+| `dotenvOptions.override`   | `false`       | When `true`, values from env files replace existing `process.env` values (file priority is still respected). |
+| `dotenvOptions.processEnv` | `process.env` | Object to write values into instead of `process.env`.                                                        |
+| `dotenvOptions.encoding`   | `'utf8'`      | File encoding used when parsing env files.                                                                   |
+| `dotenvOptions.debug`      | `false`       | Enable dotenv debug logging.                                                                                 |
+| `dotenvOptions.fast`       | `false`       | Use dotenv's faster parser.                                                                                  |
+
+> `envKey` defaults to `''` in the programmatic API, unlike the CLI default `APP_ENV`. Pass `envKey: 'APP_ENV'` if you want the same behavior as the CLI.
+
+### Standalone examples
+
+Load the same files as the CLI default (`.env.local` and `.env`):
+
+```ts
+import { setupEnv } from '@hyperse/hyper-env';
+
+setupEnv();
+
+console.log(process.env.DATABASE_URL);
+```
+
+Load environment-specific files using `APP_ENV`:
+
+```ts
+import { setupEnv } from '@hyperse/hyper-env';
+
+setupEnv({ envKey: 'APP_ENV' });
+
+// With APP_ENV=staging this loads (in priority order):
+// .env.staging.local, .env.local, .env.staging, .env
+```
+
+Use it in a custom Node.js bootstrap before reading configuration:
+
+```ts
+// bootstrap.ts
+import { setupEnv } from '@hyperse/hyper-env';
+
+setupEnv({
+  envKey: 'APP_ENV',
+  envFilePath: '.env.defaults',
+});
+
+const apiHost = process.env.API_HOST;
+// Start your server / read config after setupEnv() has run.
+```
+
+Load an explicit file only:
+
+```ts
+import { setupEnv } from '@hyperse/hyper-env';
+
+setupEnv({
+  envFilePath: 'config/.env.defaults',
+});
+```
+
+Enable dotenv logging while debugging:
+
+```ts
+setupEnv({
+  envKey: 'APP_ENV',
+  dotenvOptions: { quiet: false, debug: true },
+});
+```
+
+### Custom target object and `override`
+
+Write into a custom object without touching `process.env`:
+
+```ts
+import { setupEnv } from '@hyperse/hyper-env';
+
+const env: Record<string, string | undefined> = {};
+
+setupEnv({
+  envKey: 'APP_ENV',
+  dotenvOptions: { processEnv: env },
+});
+
+console.log(env.API_HOST);
+console.log(process.env.API_HOST); // undefined
+```
+
+Explicitly let `.env` files override existing `process.env` values:
+
+```ts
+import { setupEnv } from '@hyperse/hyper-env';
+
+process.env.API_HOST = 'from-shell';
+
+setupEnv({
+  envKey: 'APP_ENV',
+  dotenvOptions: { override: true },
+});
+
+// API_HOST now comes from the highest-priority env file instead of process.env.
+```
+
+`override: true` preserves the file priority order: an explicit path still beats `.env.{value}.local`, which beats `.env.local`, and so on.
+
+### Embedding the CLI
+
+The root entry also exports `main(args)`:
+
+```ts
+import { main } from '@hyperse/hyper-env';
+
+main(['--env', 'APP_ENV', '--', 'next', 'start']);
+```
+
+This is the same entrypoint used by the `hyper-env` binary.
+
+## Next.js standalone and Docker
+
+Next.js `output: 'standalone'` traces only the files referenced by the Next app. That does not include the `hyper-env` CLI or its runtime dependencies, and may not include your `.env` files. `hyper-next-standalone` fixes this after `next build`.
+
+### `hyper-next-standalone`
 
 ```bash
-# .env
-NEXT_APP_NEXT="Next.js"
-NEXT_APP_CRA="Create React App"
-NEXT_APP_NOT_SECRET_CODE="1234"
+next build && hyper-next-standalone
 ```
 
-### .env file order of priority
+Make sure `next.config.js` / `next.config.mjs` has `output: 'standalone'`.
 
-We have implemented some sane defaults that have the following order of priority:
+Options:
 
-1、`process.env`  
-2. `{path-to-file} // from the --path, -p argument`  
-3. `.env.{envVal}.local // from the --env, -e argument`  
-4. `.env.local`  
-5. `.env.{envVal} // from the --env, -e argument`  
-6. `.env`
+| Option               | Alias | Default                                           | Description                                                                                        |
+| -------------------- | ----- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `--repoCwd <dir>`    | `-r`  | Directory containing the installed `node_modules` | Repository root used as the base for tracing. Must contain the `hyper-env` binary.                 |
+| `--projectCwd <dir>` | `-p`  | `process.cwd()`                                   | Project root whose `.next/standalone` receives files and whose `.env` / `.env.*` files are copied. |
 
-Your config is available in `process.env` on the server. We suggest you add `.env.local` to `.gitignore`.
+Behavior:
 
-### Common use cases
+- Traces `bin/hyper-env.mjs` with `@vercel/nft` and copies the CLI plus its runtime dependencies into `.next/standalone`.
+- Copies `.env` and `.env.*` files from `projectCwd` into `.next/standalone` (nft's implicit root `.env` trace is skipped to avoid leaking monorepo root env files into a sub-project).
+- Handles Windows path separators and pnpm's `node_modules/.pnpm` layout.
+- When `hyper-env` is installed under `node_modules`, its transitive dependencies are isolated under `node_modules/@hyperse/hyper-env/node_modules` so they cannot overwrite dependencies already traced for the app.
+- Validates `--repoCwd` contains the CLI binary and refuses to copy any file outside `.next/standalone`.
+- On failure, prints an error and exits with a non-zero exit code.
 
-#### Environment specific config
+Monorepo example:
 
-Frameworks such as Next allow for some nice defaults such as `.env.local, .env.production, .env`. This has the limitation where you may want to run your app in different environments such as "staging, integration, qa" but still build a "production" app with `NODE_ENV=production`. With `hyper-env` this is possible:
-
-```bash
-# .env.staging
-NEXT_APP_API_HOST="api.staging.com"
-# .env.production
-NEXT_APP_API_HOST="api.production.com"
-# .env.qa
-NEXT_APP_API_HOST="api.qa.com"
-# .env.integration
-NEXT_APP_API_HOST="api.integration.com"
-# .env.local
-NEXT_APP_API_HOST="api.example.dev"
-# .env
-NEXT_APP_API_HOST="localhost"
-```
-
-for staging you would simply set `APP_ENV=staging` where you run your app:
-
-```
+```json
 {
-  ...
   "scripts": {
-    "start": "hyper-env --env APP_ENV -- next start" // where .env.${APP_ENV}
+    "build-docker": "next build && hyper-next-standalone --repoCwd ../.. --projectCwd apps/web"
   }
-  ...
 }
 ```
 
-Thus `NEXT_APP_API_HOST=api.staging.com` in your staging environment.
+### Dockerfile example
 
-> Please keep in mind that you have to pass the name of an environment variable to `--env`, not the value of it.
->
-> - ✔ valid usage (macOS): `APP_ENV=staging hyper-env --env APP_ENV -- next start`
-> - ❌ common mistake: `hyper-env --env staging -- next start`
-
-#### Specifing an env file
-
-You are also able to specify the path to a specific env file:
-
-```
-{
-  ...
-  "scripts": {
-    "start": "hyper-env --path config/.env.defaults -- next start"
-  }
-  ...
-}
-```
-
-You can use any combination of these two arguments along with the default `.env, .env.local` to build your runtime config.
-
-#### Specifing an prefix for white-listed environment variables
-
-You are also able to specify the prefix of white-listed environment variables:
-
-```
-{
-  ...
-  "scripts": {
-    "start": "hyper-env -- next start"
-  }
-  ...
-}
-```
-
-```bash
-# .env
-NEXT_APP_NEXT="Next.js"
-NEXT_APP_CRA="Create React App"
-NEXT_APP_NOT_SECRET_CODE="1234"
-```
-
-### Arguments and parameters
-
-```bash
-$ hyper-env <args> -- <command>
-```
-
-- `<command>`
-
-You may pass a command, such as a nodejs entry file to the `hyper-env` cli tool. For example `hyper-scripts`, `next dev`, `next start`
-
-- `--env`, `-e` **(default: APP_ENV)**
-
-Specify the name of an existing environment variable, whose value is the name of an environment you want, to make hyper-env parse an environment specific env-file. For example, you may set `APP_ENV=staging` first and then apply `--env APP_ENV` flag. hyper-env would load `.env.staging, .env.local, .env` in that order with the latter taking priority.
-
-- `--path`, `-p` **(default: '')**
-
-As a significant breaking change we have dropped the ability to specify specific files via the `--env` argument. This argument now specifies environment file to be parsed depending on the running environment. For example `--env APP_ENV` or `-e APP_ENV` where `APP_ENV=staging` reads in `.env.staging`. It is very common for platforms to have `staging, qa, integration` environments that are still built in "production" mode with `NODE_ENV=production`. This allows for that usecase and many others.
-
-Depandand command is now in the format `hyper-env <args> -- <command>`
-
-## docker next.js examples
-
-### Dockerfile
-
-```shell
-FROM node:18-alpine AS base
+```dockerfile
+FROM node:24-alpine AS base
+RUN corepack enable
 
 # Install dependencies only when needed
 FROM base AS deps
-# Check https://github.com/nodejs/docker-node/tree/b4117f9333da4138b03a546ec926ef50a31506c3#nodealpine to understand why libc6-compat might be needed.
-# RUN apk add --no-cache libc6-compat --repository https://mirrors.aliyun.com/ubuntu/
 RUN apk add --no-cache libc6-compat
 
-ENV LC_ALL zh_CN.UTF-8
-
+ENV LC_ALL=en_US.UTF-8
 WORKDIR /opt
-
-RUN npm config set registry  https://registry.npmmirror.com
 
 # Install dependencies based on the preferred package manager
 COPY package.json yarn.lock* .yarnrc.yml package-lock.json* pnpm-lock.yaml* ./
@@ -183,10 +474,9 @@ COPY .yarn/releases/ ./.yarn/releases/
 RUN \
   if [ -f yarn.lock ]; then yarn --immutable; \
   elif [ -f package-lock.json ]; then npm ci; \
-  elif [ -f pnpm-lock.yaml ]; then yarn global add pnpm && pnpm i --frozen-lockfile; \
+  elif [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm i --frozen-lockfile; \
   else echo "Lockfile not found." && exit 1; \
   fi
-
 
 # Rebuild the source code only when needed
 FROM base AS builder
@@ -194,72 +484,50 @@ WORKDIR /opt
 COPY --from=deps /opt/node_modules ./node_modules
 COPY . .
 
-# Next.js collects completely anonymous telemetry data about general usage.
-# Learn more here: https://nextjs.org/telemetry
-# Uncomment the following line in case you want to disable telemetry during the build.
-# ENV NEXT_TELEMETRY_DISABLED 1
-# RUN yarn generate
-
+# `hyper-next-standalone` copies the CLI, its deps, and env files into .next/standalone
 RUN yarn build-docker
-# If using npm comment out above and use below instead
-# RUN npm run build
 
 # Production image, copy all the files and run next
 FROM base AS runner
 RUN apk add --no-cache curl
 WORKDIR /opt
 
-ENV NODE_ENV production
-# Uncomment the following line in case you want to disable telemetry during runtime.
-# ENV NEXT_TELEMETRY_DISABLED 1
+ENV NODE_ENV=production
 
-# RUN addgroup --system --gid 1001 nodejs
-# RUN adduser --system --uid 1001 nextjs
 RUN addgroup --system --gid 700 op
 RUN adduser --system --uid 700 op
 
-# COPY --from=builder /opt/public ./public
-
-# Set the correct permission for prerender cache
 RUN mkdir .next
 RUN chown op:op .next
 
-# Automatically leverage output traces to reduce image size
-# https://nextjs.org/docs/advanced-features/output-file-tracing
+# The standalone output (including the copied hyper-env CLI and .env files)
 COPY --from=builder --chown=op:op /opt/.next/standalone ./
 COPY --from=builder --chown=op:op /opt/.next/static ./.next/static
 
 USER op
 
-# 无需修改
 EXPOSE 8080
+ENV PORT=8080
+ENV HOSTNAME="0.0.0.0"
 
-ENV PORT 8080
-# set hostname to localhost
-ENV HOSTNAME "0.0.0.0"
 COPY start.sh /opt/start.sh
 USER root
 RUN chmod +x /opt/start.sh
 USER op
+
 # server.js is created by next build from the standalone output
 # https://nextjs.org/docs/pages/api-reference/next-config-js/output
 CMD sh start.sh
 ```
 
-### packages.json scripts
+### package.json scripts
 
 ```json
-"scripts": {
+{
+  "scripts": {
     "dev": "APP_ENV=rc hyper-env -- next dev",
     "build": "next build",
-    "build-docker": "cross-env NEXT_BUILD_ENV_OUTPUT=standalone next build && hyper-next-standalone",
-    "g:changeset": "changeset",
-    "g:cz": "cz",
-    "g:fix-all-files": "eslint . --ext .ts,.tsx,.js,.jsx,.cjs,.mjs,.mdx,.graphql --fix",
-    "g:lint-staged-files": "lint-staged --allow-empty",
-    "g:version": "changeset version",
-    "postinstall": "is-ci || yarn husky install",
-    "localbuild": "next build",
+    "build-docker": "next build && hyper-next-standalone",
     "start": "APP_ENV=prod hyper-env -- next start",
     "start:integration": "APP_ENV=integration hyper-env -- next start",
     "start:prod": "APP_ENV=prod hyper-env -- next start",
@@ -268,39 +536,40 @@ CMD sh start.sh
     "docker:integration": "APP_ENV=integration ./node_modules/@hyperse/hyper-env/bin/hyper-env.mjs -- node server.js",
     "docker:prod": "APP_ENV=prod ./node_modules/@hyperse/hyper-env/bin/hyper-env.mjs -- node server.js",
     "docker:rc": "APP_ENV=rc ./node_modules/@hyperse/hyper-env/bin/hyper-env.mjs -- node server.js"
-  },
+  }
+}
 ```
 
 ### start.sh
 
-```shell
-# sleep 100000
-exec npm run docker:${DeployEnv}
-
+```sh
+exec npm run "docker:${DeployEnv}"
 ```
 
-### Next runtime env
+`exec` keeps `hyper-env` as the container's main process, and `hyper-env` forwards `SIGTERM` / `SIGINT` to `node server.js` for graceful shutdown.
 
-packages.json
+## Next.js runtime environment variables
 
-```json
-"next-runtime-env": "^3.2.2",
-```
-
-### Note Environment Variables of next.js
-
-next.js Bundling Environment Variables for the Browser at build time
+Next.js bundles environment variables for the browser at build time. See:
 
 - https://nextjs.org/docs/pages/building-your-application/configuring/environment-variables
-- hyper-env only attach Environment Variables on `processs.env`
-- we need to expose runtime env variables via `next-runtime-env`, otherwise we can not correct use these env variables in browser
-- If you use `_pages router` you must be use SSR mode.
+
+`hyper-env` attaches environment variables to `process.env` at **runtime** on the server only. To expose runtime env variables to browser code, use `next-runtime-env` (or a similar mechanism); otherwise browser-side code will not see them. If you use the Pages Router, the page must use SSR.
+
+```json
+{
+  "dependencies": {
+    "next-runtime-env": "^3.2.2"
+  }
+}
+```
 
 ```tsx
-import { GetServerSideProps } from 'next';
+// pages/env.tsx
+import type { GetServerSideProps } from 'next';
 import { HealthClient } from './client';
 
-// Must be declared as SSR for 'next-runtime-env';
+// Must be SSR for `next-runtime-env`.
 export const getServerSideProps: GetServerSideProps = async () => {
   return {
     props: {},
@@ -317,12 +586,12 @@ export default function EnvPage() {
 ```
 
 ```tsx
-// client.tsx
+// pages/client.tsx
 'use client';
 
 import { env } from 'next-runtime-env';
 
-export default () => {
+export default function HealthClient() {
   return (
     <div>
       <p>Client env:</p>
@@ -332,13 +601,56 @@ export default () => {
       </div>
     </div>
   );
-};
+}
 ```
 
 ```tsx
-// _app.tsx
-
+// pages/_app.tsx
 import { PublicEnvScript } from 'next-runtime-env';
 
 <PublicEnvScript />;
 ```
+
+## FAQ and troubleshooting
+
+### Why is my env value not used?
+
+Check the priority order:
+
+1. Existing `process.env` values always win unless `override: true` is used programmatically.
+2. An explicit `--path` / `envFilePath` beats `.env.{value}.local`, `.env.local`, `.env.{value}`, and `.env`.
+3. A higher-priority file beats a lower-priority one.
+
+Use `setupEnv({ dotenvOptions: { quiet: false, debug: true } })` to inspect which values are being set.
+
+### `hyper-env --env staging -- next start` does not load `.env.staging`
+
+`--env` takes the **name** of the environment variable, not its value:
+
+```bash
+APP_ENV=staging hyper-env --env APP_ENV -- next start
+```
+
+### Why does `setupEnv({})` not load `.env.staging`?
+
+The programmatic API defaults `envKey` to `''`. Pass `setupEnv({ envKey: 'APP_ENV' })` (and set `APP_ENV=staging`) to enable environment-specific files.
+
+### `hyper-next-standalone` says the repo root does not contain the hyper-env binary
+
+When running from a monorepo or a custom directory, pass the repository root that contains `node_modules` and the installed `hyper-env` binary:
+
+```bash
+hyper-next-standalone --repoCwd ../.. --projectCwd apps/web
+```
+
+### Why does `hyper-env -- next start` print an error about `"--"`?
+
+Put the command after `--`:
+
+```bash
+hyper-env -- next start
+```
+
+### Why doesn't the browser see a variable loaded by hyper-env?
+
+Browser env values in Next.js are inlined at build time. See [Next.js runtime environment variables](#nextjs-runtime-environment-variables) and expose runtime values through `next-runtime-env` for client components.

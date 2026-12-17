@@ -11,7 +11,6 @@ export type setupEnvOptions = {
 /** setupEnv is used to setup the environment variables from the .env files
  * @param envKey the key of the environment variable
  * @param envFilePath the path of the environment file
- * @returns the environment variables
  */
 export const setupEnv = ({
   envKey = '',

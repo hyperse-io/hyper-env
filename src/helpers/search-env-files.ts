@@ -6,15 +6,18 @@ type SearchEnvFilesProps = {
   envFilePath: string;
 };
 
-const base = realpathSync(process.cwd());
-
-function resolveFile(file: string) {
-  return resolvePath(base, file);
-}
+const getBaseDir = () => {
+  const cwd = process.cwd();
+  try {
+    return realpathSync(cwd);
+  } catch {
+    return cwd;
+  }
+};
 
 /**
- * resolveFile is used to resolve the given filename to an absolute path under the current working directory
- * searchEnvFiles generates a prioritized list of .env file paths based on the provided environment variable key and file path
+ * searchEnvFiles generates a prioritized list of .env file paths based on the provided environment variable key and file path.
+ * Paths are resolved against the current working directory at call time, so changing cwd after importing this module is supported.
  *
  * @example
  * 1、process.env
@@ -32,6 +35,8 @@ export const searchEnvFiles = ({
   envKey,
   envFilePath,
 }: SearchEnvFilesProps) => {
+  const base = getBaseDir();
+  const resolveFile = (file: string) => resolvePath(base, file);
   const envVal = (process.env[envKey] ?? '').trim();
   const cleanedPath = envFilePath.trim();
   const candidates = [

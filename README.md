@@ -33,6 +33,7 @@ Populates your environment from `.env` files at **run-time** rather than **build
   - [Loading order and priority](#loading-order-and-priority)
   - [Environment-specific files (`--env` / `envKey`)](#environment-specific-files---env--envkey)
   - [Variable expansion across files](#variable-expansion-across-files)
+  - [Empty values (`KEY=`)](#empty-values-key)
   - [Precedence example](#precedence-example)
 - [CLI usage](#cli-usage)
   - [Arguments and options](#arguments-and-options)
@@ -186,6 +187,40 @@ Run with `APP_ENV=staging hyper-env --env APP_ENV -- next start`:
 If `.env.local` referenced a variable only defined in `.env` and the files were loaded one-by-one in priority order, that reference would have expanded to an empty string. Because `hyper-env` expands after merging, `${VAR}` references across files work as expected.
 
 > Note: values already present in `process.env` are not overridden by `.env` files by default, and dotenv-expand uses those existing values when expanding references. Pass `override: true` programmatically if you explicitly want `.env` values to replace existing environment variables.
+
+### Empty values (`KEY=`)
+
+`hyper-env` follows the standard `dotenv` / POSIX environment semantics: **an empty assignment is still a value**.
+
+```dotenv
+REDIS_PORT=
+REDIS_PASSWORD=
+```
+
+This is **not** equivalent to omitting the variable:
+
+| Scenario                                                                                               | Result                                                                                         |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `.env` contains `REDIS_PORT=` and nothing else defines it                                              | `REDIS_PORT` exists in `process.env` with value `''` (not `undefined`)                         |
+| `.env` has `REDIS_PORT=6379`, `.env.local` has `REDIS_PORT=`                                           | `REDIS_PORT` becomes `''` — the higher-priority empty value overrides the lower-priority value |
+| Shell already has `REDIS_PORT=6380`, default `override: false`                                         | Keeps `'6380'`; existing `process.env` wins                                                    |
+| Shell has `REDIS_PORT=6380`, `setupEnv({ dotenvOptions: { override: true } })`, file has `REDIS_PORT=` | Becomes `''`; `override: true` lets the file's empty value replace the existing value          |
+
+Practical guidance:
+
+- **To mean “not configured”**, omit the line or comment it out (`# REDIS_PORT=6379`). Do not rely on a blank assignment to fall back to a lower-priority file.
+- **To provide a default for both unset and empty values**, use shell-style expansion supported by `dotenv-expand`:
+
+  ```dotenv
+  REDIS_PORT=${REDIS_PORT:-6379}
+  ```
+
+  This expands to `6379` when `REDIS_PORT` is either undefined or `''`.
+
+- **In application code**, choose the check that matches the semantics you need:
+  - `process.env.REDIS_PORT ?? '6379'` — only falls back when the variable is `undefined`; an empty string stays `''`.
+  - `process.env.REDIS_PORT || '6379'` — treats both `undefined` and `''` as missing.
+  - Validate required secrets in your config schema (for example, reject blank strings) instead of relying on presence alone.
 
 ### Precedence example
 
